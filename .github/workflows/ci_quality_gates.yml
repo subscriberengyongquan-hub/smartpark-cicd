@@ -1,0 +1,48 @@
+name: SmartPark CI & Quality Gates
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  ci-quality-gates:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake gcc g++ libgtest-dev cppcheck
+
+      - name: "Quality Gate 1: Build with CMake"
+        run: cmake -S . -B build && cmake --build build
+
+      - name: "Quality Gate 2: Run Google Tests"
+        working-directory: build
+        run: ctest --output-on-failure
+
+      - name: "Quality Gate 3: Check gcov Line Coverage (>= 80%)"
+        run: |
+          cd build
+          GCNO_FILE=$(find . -name "parking_fee.c.gcno" | head -n 1)
+          COVERAGE=$(gcov -o "$(dirname "$GCNO_FILE")" ../src/parking_fee.c | grep -A 1 "File '.*parking_fee.c'" | grep "Lines executed" | sed -E 's/.*Lines executed:([0-9]+\.[0-9]+)%.*/\1/')
+          echo "Detected line coverage for src/parking_fee.c: ${COVERAGE}%"
+          if [ -z "$COVERAGE" ]; then
+            echo "ERROR: Could not parse gcov coverage output."
+            exit 1
+          fi
+          awk -v cov="$COVERAGE" 'BEGIN { if (cov < 80.0) { print "FAIL: Coverage " cov "% is below 80% threshold!"; exit 1 } else { print "PASS: Coverage " cov "% meets >= 80% threshold." } }'
+
+      - name: "Quality Gate 4: Static Analysis with cppcheck"
+        run: cppcheck --enable=warning,performance,portability --error-exitcode=1 src/
+
+      - name: Upload compiled binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ParkingApp-Linux-Binary
+          path: build/ParkingApp
